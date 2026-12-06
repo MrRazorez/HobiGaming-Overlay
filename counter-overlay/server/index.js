@@ -1,6 +1,4 @@
 import express from "express";
-import { createServer } from "http";
-import { Server } from "socket.io";
 import { fileURLToPath } from "url";
 import path from "path";
 import fs from "fs";
@@ -21,36 +19,65 @@ try {
     
 }
 
-const update = (io) => {
-    fs.writeFileSync(DATA_FILE, JSON.stringify({ count }));
-    io.emit("count", count);
-}
+let timer;
+const update = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fs.writeFile(DATA_FILE, JSON.stringify({ count }), () => {}), 300);
+};
+const flushAndExit = () => {
+    try {
+        fs.writeFileSync(DATA_FILE, JSON.stringify({ count }));
+    } catch {}
+
+    process.exit();
+};
+process.on("SIGINT", flushAndExit);
+process.on("SIGTERM", flushAndExit);
+
+const clients = new Set();
+const snapshot = () => `data: ${JSON.stringify({ count, title: TITLE })}\n\n`;
+
+const broadcast = () => {
+    const msg = snapshot();
+
+    for (const res of clients) { res.write(msg); }
+    update();
+};
+setInterval(() => { for (const res of clients) { res.write(": ping\n\n"); } }, 25000);
 
 const app = express();
-const server = createServer(app);
-const io = new Server(server);
+app.use(express.json());
 
-app.use(express.static(DIST));
+app.use("/assets", express.static(path.join(DIST, "assets"), { maxAge: "1y", immutable: true }));
+app.use(express.static(DIST, { index: false }));
 app.get(["/overlay", "/remote"], (_req, res) => {
+    res.set("Cache-Control", "no-cache");
     res.sendFile(path.join(DIST, "index.html"));
 });
 
-io.on("connection", (socket) => {
-    socket.emit("title", TITLE);
-    socket.emit("count", count);
+app.get("/events", (req, res) => {
+    res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+    res.flushHeaders();
+    res.write(snapshot());
+    clients.add(res);
+    req.on("close", () => clients.delete(res));
+});
 
-    socket.on("increment",  () => { count += 1; update(io); });
-    socket.on("decrement",  () => { count = Math.max(0, count - 1); update(io); });
-    socket.on("reset",      () => { count = 0; update(io) });
-    
-    socket.on("set", (value) => {
-        const n = Number(value);
-
-        if (Number.isInteger(n) && n >= 0 && n <= 999999) {
-            count = n;
-            update(io);
-        }
-    });
+const actions = {
+    increment: () => { count += 1; },
+    decrement: () => { count = Math.max(0, count - 1); },
+    reset:     () => { count = 0; },
+    set: (body) => {
+    const n = Number(body?.value);
+        if (Number.isInteger(n) && n >= 0 && n <= 999999) count = n;
+    },
+};
+app.post("/api/:action", (req, res) => {
+    const fn = actions[req.params.action];
+    if (!fn) { return res.sendStatus(404); }
+    fn(req.body);
+    broadcast();
+    res.sendStatus(204);
 });
 
 const ADAPTER_NAME = process.env.ADAPTER;
@@ -71,9 +98,9 @@ const listAdapters = () => {
     }
 
     return lines.join("\n");
-}
+};
 
-server.listen(PORT, "0.0.0.0", () => {
+app.listen(PORT, "0.0.0.0", () => {
     console.log(`\n=== HobiGaming Overlay (${TITLE}) sedang berjalan ===`);
     console.log(`Link Overlay   : http://localhost:${PORT}/overlay`);
 

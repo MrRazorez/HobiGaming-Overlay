@@ -1,10 +1,9 @@
 import { createRoot } from "react-dom/client";
-import Overlay from "./Overlay";
-import Remote from "./Remote";
 import "./styles.css";
 
 const isRemote = window.location.pathname.startsWith("/remote");
+const load = isRemote ? () => import("./Remote.jsx") : () => import("./Overlay.jsx");
 
-createRoot(document.getElementById("root")).render(
-  isRemote ? <Remote /> : <Overlay />
-);
+load().then(({ default: Page }) => {
+  createRoot(document.getElementById("root")).render(<Page />);
+});

@@ -1,42 +1,37 @@
 import { useEffect, useState } from "react";
-import { io } from "socket.io-client";
 
-const socket = io();
+const post = (action, body) => {
+    fetch(`/api/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: body ? JSON.stringify(body) : undefined,
+    }).catch(() => {});
+};
 
 export const useCount = () => {
-    const [count, setCount] = useState(0);
-    const [title, setTitle] = useState("");
-    const [connected, setConnected] = useState(socket.connected);
+    const [state, setState] = useState({ count: 0, title: "" });
+    const [connected, setConnected] = useState(false);
 
     useEffect(() => {
-        const onCount = (n) => setCount(n);
-        const onTitle = (t) => {
-            setTitle(t);
-            document.title = t;
-        };
-        const onConnect = () => setConnected(true);
-        const onDisconnect = () => setConnected(false);
+        const es = new EventSource("/events");
+        es.onopen = () => setConnected(true);
+        es.onerror = () => setConnected(false);
 
-        socket.on("count", onCount);
-        socket.on("title", onTitle);
-        socket.on("connect", onConnect);
-        socket.on("disconnect", onDisconnect);
-        
-        return () => {
-            socket.off("count", onCount);
-            socket.off("title", onTitle);
-            socket.off("connect", onConnect);
-            socket.off("disconnect", onDisconnect);
-        };
+        es.onmessage = (e) => {
+            const s = JSON.parse(e.data);
+            setState(s);
+            document.title = s.title;
+        }
+
+        return () => es.close();
     }, []);
 
     return {
-        count,
-        title,
+        ...state,
         connected,
-        increment:  () => socket.emit("increment"),
-        decrement:  () => socket.emit("decrement"),
-        reset:      () => socket.emit("reset"),
-        setValue:   (n) => socket.emit("set", n)
+        increment: () => post("increment"),
+        decrement: () => post("decrement"),
+        reset: () => post("reset"),
+        setValue: (n) => post("set", { value: n }),
     };
-}
+};
