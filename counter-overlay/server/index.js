@@ -10,14 +10,14 @@ const TITLE = process.env.TITLE || "Counter Overlay";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = 3000;
 const DATA_FILE = path.join(__dirname, "data.json");
+const CSS_FILE = path.join(__dirname, "../custom.css");
+const CSS_DEFAULT_FILE = path.join(__dirname, "../custom.css.default");
 const DIST = path.join(__dirname, "../client/dist");
 
+try { fs.copyFileSync(CSS_DEFAULT_FILE, CSS_FILE, fs.constants.COPYFILE_EXCL); } catch {}
+
 let count = 0;
-try {
-    count = JSON.parse(fs.readFileSync(DATA_FILE, "utf8")).count || 0;
-} catch {
-    
-}
+try { count = JSON.parse(fs.readFileSync(DATA_FILE, "utf8")).count || 0; } catch {}
 
 let timer;
 const update = () => {
@@ -34,8 +34,10 @@ const flushAndExit = () => {
 process.on("SIGINT", flushAndExit);
 process.on("SIGTERM", flushAndExit);
 
+let cssVersion = Date.now();
+
 const clients = new Set();
-const snapshot = () => `data: ${JSON.stringify({ count, title: TITLE })}\n\n`;
+const snapshot = () => `data: ${JSON.stringify({ count, title: TITLE, cssVersion })}\n\n`;
 
 const broadcast = () => {
     const msg = snapshot();
@@ -45,6 +47,18 @@ const broadcast = () => {
 };
 setInterval(() => { for (const res of clients) { res.write(": ping\n\n"); } }, 25000);
 
+let cssTimer;
+try {
+    fs.watch(path.dirname(CSS_FILE), (_event, name) => {
+        if (name != path.basename(CSS_FILE)) { return; }
+        clearTimeout(cssTimer);
+        cssTimer = setTimeout(() => {
+            cssVersion = Date.now();
+            broadcast();
+        }, 150);
+    }).on("error", () => {});
+} catch {}
+
 const app = express();
 app.use(express.json());
 
@@ -53,6 +67,13 @@ app.use(express.static(DIST, { index: false }));
 app.get(["/overlay", "/remote"], (_req, res) => {
     res.set("Cache-Control", "no-cache");
     res.sendFile(path.join(DIST, "index.html"));
+});
+
+app.get("/custom.css", (_req, res) => {
+    fs.readFile(CSS_FILE, "utf8", (err, css) => {
+        res.set({ "Content-Type": "text/css; charset=utf-8", "Cache-Control": "no-cache" });
+        res.send(err ? "" : css);
+    });
 });
 
 app.get("/events", (req, res) => {
@@ -102,6 +123,7 @@ const listAdapters = () => {
 
 app.listen(PORT, "0.0.0.0", () => {
     console.log(`\n=== HobiGaming Overlay (${TITLE}) sedang berjalan ===`);
+    console.log(`CSS Kustom     : ${path.resolve(CSS_FILE)}`);
     console.log(`Link Overlay   : http://localhost:${PORT}/overlay`);
 
     if (!ADAPTER_NAME) {

@@ -7,40 +7,6 @@ html, body, #root {
   font-family: "Segoe UI", system-ui, sans-serif;
 }
 
-.overlay {
-  --stroke: 4px;
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 56px;
-  padding: 12px 24px;
-  color: #fff;
-  font-family: Impact, "Haettenschweiler", "Arial Narrow Bold", sans-serif;
-  text-transform: uppercase;
-  text-shadow:
-    calc(var(--stroke) * -1) calc(var(--stroke) * -1) 0 #000,
-    var(--stroke) calc(var(--stroke) * -1) 0 #000,
-    calc(var(--stroke) * -1) var(--stroke) 0 #000,
-    var(--stroke) var(--stroke) 0 #000,
-    0 calc(var(--stroke) * -1) 0 #000,
-    0 var(--stroke) 0 #000,
-    calc(var(--stroke) * -1) 0 0 #000,
-    var(--stroke) 0 0 #000;
-}
-.overlay-title {
-  max-width: 340px;
-  font-size: 46px;
-  line-height: 1.05;
-  text-align: center;
-  letter-spacing: 1px;
-}
-.overlay-number {
-  min-width: 90px;
-  font-size: 64px;
-  line-height: 1;
-  text-align: center;
-}
-
 .remote {
   min-height: 100%;
   padding: 24px 16px;

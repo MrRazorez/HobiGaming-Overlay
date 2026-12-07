@@ -1,7 +1,13 @@
+import { useEffect } from "react";
 import { useCount } from "./useCount";
+import { loadCustomCss } from "./customCSS";
 
 export default function Overlay() {
-  const { count, title } = useCount();
+  const { count, title, cssVersion } = useCount();
+
+  useEffect(() => {
+    if (cssVersion) { loadCustomCss(cssVersion); }
+  }, [cssVersion]);
 
   return (
     <div className="overlay">
