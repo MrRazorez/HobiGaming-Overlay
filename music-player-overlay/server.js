@@ -249,7 +249,7 @@ const pickFromContext = (dir, auto) => {
 
     let j = i + dir;
     if (j >= list.length || j < 0) {
-        if (auto && state.loop !== 'all') return null; // habis & tidak loop
+        if (auto && state.loop !== 'all') return null;
         j = (j + list.length) % list.length;
     }
     return list[j];

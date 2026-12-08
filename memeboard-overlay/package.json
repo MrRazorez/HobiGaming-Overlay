@@ -1,13 +1,11 @@
 {
   "name": "memeboard-overlay",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
   "type": "module",
   "scripts": {
+    "setup": "npm install",
     "build": "vite build",
-    "serve": "node server/index.js",
-    "start": "vite build && node server/index.js"
+    "start": "node server/index.js"
   },
   "keywords": [],
   "author": "",

@@ -32,24 +32,18 @@ TUTORIAL INSTALASI
 
 4. ###### Jalankan script wajib di bawah ini
 ```bash
-npm install
+npm run setup
 ```
 
-4. ###### Untuk folder counter-overlay dan music-player-overlay, cukup jalankan script ini
+4. ###### Dikarenakan baru pertama kali setup, cukup jalankan script ini
 ```bash
 npm run build
 npm start
 ```
 
-5. ###### Untuk folder memeboard-overlay, cukup jalankan script ini
-```bash
-npm run build
-npm run serve
-```
-
-6. ###### Program ini secara gak langsung bakalan ngebuat server lokal sendiri. Nanti hasilnya bakalan kayak gini.
+5. ###### Program ini secara gak langsung bakalan ngebuat server lokal sendiri. Nanti hasilnya bakalan kayak gini.
 ![alt text](<Screenshot 2026-11-21 090437-1.png>)
 
-7. ###### **Overlay dah siap digunakan! Tinggal masukin link overlay ke Browser Overlay milik OBS Studio, terus Scan QR Code lewat Smartphone buat akses remote control, dah kelar!**
+6. ###### **Overlay dah siap digunakan! Tinggal masukin link overlay ke Browser Overlay milik OBS Studio, terus Scan QR Code lewat Smartphone buat akses remote control, dah kelar!**
 
 **CATATAN :** Ketika baru pertama kali gunain overlay, biasanya program minta ngatur jaringan Wi-Fi di file **.env** dulu. Ikuti aja instruksi yang diminta. Gak susah kok! **:)**
