@@ -1,15 +1,34 @@
-import { useEffect, useState, useCallback } from 'react';
+import { memo, useEffect, useState, useCallback, useRef } from 'react';
 import { useSocket } from './useSocket.js';
+
+const Tile = memo(({ item, active, onPress }) => {
+  return (
+    <button
+      className={`tile ${item.type} ${active ? 'on' : ''}`}
+      onClick={() => onPress(item)}
+    >
+      <span className='icon'>{item.type === 'meme' ? '🎬' : '🔊'}</span>
+      <span className='label'>{item.label}</span>
+    </button>
+  );
+});
 
 export default function Remote() {
   const [items, setItems] = useState([]);
   const [error, setError] = useState('');
   const [active, setActive] = useState(null);
+  const lastList = useRef('');
+  const activeTimer = useRef(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     try {
-      const res = await fetch('/api/items');
-      setItems(await res.json());
+      const res = await fetch(force ? '/api/items?refresh=1' : '/api/items');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const text = await res.text();
+      if (text !== lastList.current) {
+        lastList.current = text;
+        setItems(JSON.parse(text));
+      }
       setError('');
     } catch {
       setError('Gagal memuat daftar file.');
@@ -18,31 +37,43 @@ export default function Remote() {
 
   useEffect(() => {
     load();
+    return () => clearTimeout(activeTimer.current);
   }, [load]);
 
-  const ws = useSocket((msg) => {
-    if (msg.type === 'items-changed') load();
-  });
+  const ws = useSocket(
+    (msg) => {
+      if (msg.type === 'items-changed') load();
+    },
+    () => load()
+  );
 
-  const send = (obj) => {
-    if (ws.current && ws.current.readyState === WebSocket.OPEN) {
-      ws.current.send(JSON.stringify(obj));
-    }
-  };
+  const send = useCallback(
+    (obj) => {
+      const sock = ws.current;
+      if (sock && sock.readyState === WebSocket.OPEN) {
+        sock.send(JSON.stringify(obj));
+      }
+    },
+    [ws]
+  );
 
-  const press = (item) => {
-    send({ type: 'play', file: item.file });
-    setActive(item.file);
-    if (navigator.vibrate) navigator.vibrate(30);
-    setTimeout(() => setActive(null), 200);
-  };
+  const press = useCallback(
+    (item) => {
+      send({ type: 'play', file: item.file });
+      setActive(item.file);
+      if (navigator.vibrate) navigator.vibrate(30);
+      clearTimeout(activeTimer.current);
+      activeTimer.current = setTimeout(() => setActive(null), 200);
+    },
+    [send]
+  );
 
   return (
     <div className='remote'>
       <header>
         <h1>Remote</h1>
         <div>
-          <button className='ctl' onClick={load}>Refresh</button>
+          <button className='ctl' onClick={() => load(true)}>Refresh</button>
           <button className='ctl stop' onClick={() => send({ type: 'stop' })}>Stop</button>
         </div>
       </header>
@@ -52,14 +83,7 @@ export default function Remote() {
 
       <div className='grid'>
         {items.map((it) => (
-          <button
-            key={it.file}
-            className={`tile ${it.type} ${active === it.file ? 'on' : ''}`}
-            onClick={() => press(it)}
-          >
-            <span className='icon'>{it.type === 'meme' ? '🎬' : '🔊'}</span>
-            <span className='label'>{it.label}</span>
-          </button>
+          <Tile key={it.file} item={it} active={active === it.file} onPress={press} />
         ))}
       </div>
     </div>

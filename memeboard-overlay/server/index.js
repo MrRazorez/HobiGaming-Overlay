@@ -19,7 +19,7 @@ if (!fs.existsSync(envPath)) {
   console.error('    Buat file .env dengan isi:');
   console.error('      PORT=3001');
   console.error('      MEDIA_DIR=kumpulan_media');
-  console.error('      WIFI_INTERFACE=Nama Perangkat Wi-Fi');
+  console.error('      WIFI_INTERFACE=Wi-Fi');
   process.exit(1);
 }
 
@@ -55,7 +55,9 @@ try {
   process.exit(1);
 }
 
-const listItems = () => {
+const collator = new Intl.Collator('id', { numeric: true });
+
+const scanItems = () => {
   return fs
     .readdirSync(MEDIA_DIR, { withFileTypes: true })
     .filter((d) => d.isFile())
@@ -67,8 +69,11 @@ const listItems = () => {
       type: ALLOWED[f.ext],
       url: '/media/' + encodeURIComponent(f.file),
     }))
-    .sort((a, b) => a.label.localeCompare(b.label, 'id', { numeric: true }));
-}
+    .sort((a, b) => collator.compare(a.label, b.label));
+};
+
+let cache = null;
+const getItems = () => (cache ??= scanItems());
 
 const getWifiIp = () => {
   const nets = os.networkInterfaces();
@@ -84,23 +89,28 @@ const getWifiIp = () => {
 
 const app = express();
 
-app.use('/media', express.static(MEDIA_DIR));
+app.use('/media', express.static(MEDIA_DIR, { maxAge: '10m' }));
+app.use('/assets', express.static(path.join(DIST, 'assets'), { maxAge: '1y', immutable: true }));
+app.use(express.static(DIST));
 
 app.get('/api/items', (req, res) => {
+  if (req.query.refresh) cache = null;
   res.set('Cache-Control', 'no-store');
-  res.json(listItems());
+  res.json(getItems());
 });
 
 app.get('/', (req, res) => res.redirect('/remote'));
-app.use(express.static(DIST));
 app.get(['/overlay', '/remote'], (req, res) => {
   res.sendFile(path.join(DIST, 'index.html'));
 });
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 });
 
-function broadcast(msg) {
+const HEARTBEAT_MS = 30000; 
+const MIN_PLAY_GAP_MS = 150;
+
+const broadcast = (msg) => {
   const data = JSON.stringify(msg);
   wss.clients.forEach((c) => {
     if (c.readyState === WebSocket.OPEN) c.send(data);
@@ -108,6 +118,11 @@ function broadcast(msg) {
 }
 
 wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.lastPlay = 0;
+  ws.on('pong', () => { ws.isAlive = true; });
+  ws.on('error', () => ws.terminate());
+
   ws.on('message', (raw) => {
     let msg;
     try {
@@ -115,9 +130,13 @@ wss.on('connection', (ws) => {
     } catch {
       return;
     }
+    if (!msg || typeof msg !== 'object') return;
 
-    if (msg.type === 'play') {
-      const item = listItems().find((i) => i.file === msg.file);
+    if (msg.type === 'play' && typeof msg.file === 'string') {
+      const now = Date.now();
+      if (now - ws.lastPlay < MIN_PLAY_GAP_MS) return;
+      ws.lastPlay = now;
+      const item = getItems().find((i) => i.file === msg.file);
       if (item) broadcast({ type: 'play', item });
     } else if (msg.type === 'stop') {
       broadcast({ type: 'stop' });
@@ -125,11 +144,24 @@ wss.on('connection', (ws) => {
   });
 });
 
+const heartbeat = setInterval(() => {
+  wss.clients.forEach((ws) => {
+    if (!ws.isAlive) return ws.terminate();
+    ws.isAlive = false;
+    ws.ping();
+  });
+}, HEARTBEAT_MS);
+wss.on('close', () => clearInterval(heartbeat));
+
 let timer;
 try {
-  fs.watch(MEDIA_DIR, () => {
+  const watcher = fs.watch(MEDIA_DIR, () => {
+    cache = null;
     clearTimeout(timer);
     timer = setTimeout(() => broadcast({ type: 'items-changed' }), 300);
+  });
+  watcher.on('error', (err) => {
+    console.warn('fs.watch berhenti, gunakan tombol refresh di remote.', err.message);
   });
 } catch (err) {
   console.warn('fs.watch tidak aktif, gunakan tombol refresh di remote.', err.message);
@@ -150,7 +182,7 @@ server.listen(PORT, '0.0.0.0', () => {
   });
   console.log('');
   console.log(`Folder media : ${MEDIA_DIR}`);
-  console.log(`Item terbaca : ${listItems().length} file`);
+  console.log(`Item terbaca : ${getItems().length} file`);
   if (!fs.existsSync(DIST)) {
     console.warn('[!] Folder dist belum ada. Jalankan: npm run build');
   }

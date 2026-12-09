@@ -1,5 +1,35 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useSocket } from './useSocket.js';
+
+const MAX_MEMES = 4;
+const MAX_AUDIOS = 4;
+
+const MemeVideo = ({ url, onDone }) => {
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const v = ref.current;
+    return () => {
+      if (!v) return;
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    };
+  }, []);
+
+  return (
+    <video
+      ref={ref}
+      className='meme'
+      src={url}
+      autoPlay
+      playsInline
+      disablePictureInPicture
+      onEnded={onDone}
+      onError={onDone}
+    />
+  );
+}
 
 export default function Overlay() {
   const [memes, setMemes] = useState([]);
@@ -8,17 +38,31 @@ export default function Overlay() {
 
   const removeMeme = (id) => setMemes((list) => list.filter((m) => m.id !== id));
 
+  const playSound = (url) => {
+    if (audios.current.size >= MAX_AUDIOS) {
+      const oldest = audios.current.values().next().value;
+      oldest.pause();
+      audios.current.delete(oldest);
+    }
+    const a = new Audio(url);
+    const done = () => audios.current.delete(a);
+    audios.current.add(a);
+    a.onended = done;
+    a.onerror = done;
+    a.play().catch((err) => {
+      console.warn('Audio gagal diputar:', err);
+      done();
+    });
+  };
+
   useSocket((msg) => {
     if (msg.type === 'play') {
       const { item } = msg;
       if (item.type === 'sound') {
-        const a = new Audio(item.url);
-        audios.current.add(a);
-        a.onended = () => audios.current.delete(a);
-        a.play().catch((err) => console.warn('Audio gagal diputar:', err));
+        playSound(item.url);
       } else {
         const id = ++seq.current;
-        setMemes((list) => [...list, { id, url: item.url }]);
+        setMemes((list) => [...list, { id, url: item.url }].slice(-MAX_MEMES));
       }
     }
 
@@ -32,16 +76,7 @@ export default function Overlay() {
   return (
     <div className='stage'>
       {memes.map((m) => (
-        <video
-          key={m.id}
-          className='meme'
-          src={m.url}
-          autoPlay
-          playsInline
-          disablePictureInPicture
-          onEnded={() => removeMeme(m.id)}
-          onError={() => removeMeme(m.id)}
-        />
+        <MemeVideo key={m.id} url={m.url} onDone={() => removeMeme(m.id)} />
       ))}
     </div>
   );
