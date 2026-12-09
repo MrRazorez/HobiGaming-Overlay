@@ -12,7 +12,6 @@ import qrcode from 'qrcode-terminal';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, 'client', 'dist');
 const PLAYLISTS_FILE = path.join(__dirname, 'playlists.json');
-const MAX_QUEUE = 200;
 
 const fail = (...lines) => {
     console.error('\n[ERROR]', ...lines, '\n');
@@ -185,89 +184,103 @@ const state = {
     volume: 1,
     shuffle: false,
     loop: 'off',
-    queue: [],
     activePlaylist: null,
-    fromQueue: false,
 };
-let ctxRef = null;
+
+let queue = [];
+let pos = -1;
 
 const toOverlay = (ev, data) => io.to('overlay').emit(ev, data);
 const broadcast = () => io.to('remote').emit('state', state);
+const emitQueue = (to = io.to('remote')) => to.emit('queue', { files: queue, pos });
 
-const contextList = (plId = state.activePlaylist) => {
-    const all = listTracks();
-    const pl = plId && findPl(plId);
-    if (!pl) return all;
-    const byFile = new Map(all.map((t) => [t.file, t]));
-    return pl.files.map((f) => byFile.get(f)).filter(Boolean);
+const shuffled = (arr) => {
+    const a = [...arr];
+    for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
 }
 
-const playFile = (file, fromQueue = false) => {
-    const track = listTracks().find((t) => t.file === file);
-    if (!track) return false;
-    state.track = track;
-    state.fromQueue = fromQueue;
-    if (!fromQueue) ctxRef = file;
-    state.playing = true;
-    state.currentTime = 0;
-    state.duration = 0;
-    toOverlay('load', { track, autoplay: true, startAt: 0, volume: state.volume });
-    broadcast();
-    return true;
+const contextFiles = (plId = state.activePlaylist) => {
+    const all = listTracks().map((t) => t.file);
+    const pl = plId && findPl(plId);
+    if (!pl) return all;
+    const exist = new Set(all);
+    return [...new Set(pl.files.filter((f) => exist.has(f)))];
+}
+
+const buildQueue = (startFile) => {
+    const files = contextFiles();
+
+    if (state.shuffle) {
+        return [startFile, ...shuffled(files.filter((f) => f !== startFile))];
+    }
+
+    const k = files.indexOf(startFile);
+    if (k < 0) return [startFile, ...files];
+    return [...files.slice(k), ...files.slice(0, k)];
+}
+
+const playAt = (i, dir = 1) => {
+    const byFile = new Map(listTracks().map((t) => [t.file, t]));
+    for (; i >= 0 && i < queue.length; i += dir) {
+        const track = byFile.get(queue[i]);
+        if (!track) continue;
+        pos = i;
+        state.track = track;
+        state.playing = true;
+        state.currentTime = 0;
+        state.duration = 0;
+        toOverlay('load', { track, autoplay: true, startAt: 0, volume: state.volume });
+        broadcast();
+        emitQueue();
+        return true;
+    }
+    return false;
 }
 
 const stop = () => {
     state.track = null;
-    state.fromQueue = false;
     state.playing = false;
     state.currentTime = 0;
     state.duration = 0;
+    queue = [];
+    pos = -1;
     toOverlay('stop');
     broadcast();
+    emitQueue();
 }
 
-const takeFromQueue = () => {
-    const existing = new Set(listTracks().map((t) => t.file));
-    while (state.queue.length) {
-        const item = state.queue.shift();
-        if (existing.has(item.file)) return item;
+const startPlayback = (file, plId = null) => {
+    state.activePlaylist = plId && findPl(plId) ? plId : null;
+    queue = buildQueue(file);
+    pos = 0;
+    if (!playAt(0)) stop();
+}
+
+const newRound = () => {
+    const files = contextFiles();
+    if (!files.length) return false;
+
+    if (state.shuffle) {
+        queue = shuffled(files);
+        if (queue.length > 1 && queue[0] === state.track?.file) {
+            const j = 1 + Math.floor(Math.random() * (queue.length - 1));
+            [queue[0], queue[j]] = [queue[j], queue[0]];
+        }
+    } else {
+        queue = buildQueue(queue[0] ?? files[0]);
     }
-    return null;
+    return playAt(0);
 }
 
-const pickFromContext = (dir, auto) => {
-    const list = contextList();
-    if (!list.length) return null;
-    const i = list.findIndex((t) => t.file === ctxRef);
-
-    if (state.shuffle && list.length > 1) {
-        let j;
-        do { j = Math.floor(Math.random() * list.length); } while (j === i);
-        return list[j];
-    }
-    if (i < 0) return dir > 0 ? list[0] : list[list.length - 1];
-
-    let j = i + dir;
-    if (j >= list.length || j < 0) {
-        if (auto && state.loop !== 'all') return null;
-        j = (j + list.length) % list.length;
-    }
-    return list[j];
-}
-
-const advance = (auto) => {
-    const q = takeFromQueue();
-    if (q) { playFile(q.file, true); return; }
-    const n = pickFromContext(1, auto);
-    n ? playFile(n.file) : stop();
-}
-
-const queueAdd = (file, front) => {
-    const t = listTracks().find((x) => x.file === file);
-    if (!t || state.queue.length >= MAX_QUEUE) return;
-    const item = { id: crypto.randomUUID(), ...t };
-    front ? state.queue.unshift(item) : state.queue.push(item);
-    state.track ? broadcast() : advance(false);
+const next = (auto) => {
+    if (!state.track) return;
+    if (playAt(pos + 1, 1)) return;
+    if (auto && state.loop !== 'all') return stop();
+    if (!newRound()) stop();
 }
 
 io.on('connection', (socket) => {
@@ -292,20 +305,20 @@ io.on('connection', (socket) => {
         });
         socket.on('ended', () => {
             if (!state.track) return;
-            if (state.loop === 'one') return void playFile(state.track.file, state.fromQueue);
-            advance(true);
+            if (state.loop === 'one') return void playAt(pos);
+            next(true);
         });
         return;
     }
 
     socket.emit('state', state);
+    emitQueue(socket);
     emitPlaylists(socket);
 
     socket.on('play-track', (p) => {
         const { file, playlistId } = p || {};
         if (!trackExists(file)) return;
-        state.activePlaylist = playlistId && findPl(playlistId) ? playlistId : null;
-        playFile(file);
+        startPlayback(file, playlistId);
     });
     socket.on('toggle', () => {
         if (state.track) toOverlay(state.playing ? 'pause' : 'play');
@@ -322,31 +335,58 @@ io.on('connection', (socket) => {
         toOverlay('volume', state.volume);
         broadcast();
     });
-    socket.on('next', () => advance(false));
+    socket.on('next', () => next(false));
     socket.on('prev', () => {
         if (!state.track) return;
-        if (state.currentTime > 3 || state.fromQueue) {
+        if (state.currentTime > 3 || !playAt(pos - 1, -1)) {
             state.currentTime = 0;
             toOverlay('seek', 0);
             broadcast();
-            return;
         }
-        const n = pickFromContext(-1, false);
-        if (n) playFile(n.file);
     });
-    socket.on('shuffle', () => { state.shuffle = !state.shuffle; broadcast(); });
+    socket.on('shuffle', () => {
+        state.shuffle = !state.shuffle;
+        if (state.track) {
+            queue = buildQueue(state.track.file);
+            pos = 0;
+            emitQueue();
+        }
+        broadcast();
+    });
     socket.on('loop', () => {
         state.loop = { off: 'all', all: 'one', one: 'off' }[state.loop];
         broadcast();
     });
 
-    socket.on('queue-next', (file) => queueAdd(file, true));
-    socket.on('queue-add', (file) => queueAdd(file, false));
-    socket.on('queue-remove', (id) => {
-        state.queue = state.queue.filter((q) => q.id !== id);
-        broadcast();
+    socket.on('queue-jump', (file) => {
+        const i = queue.indexOf(file);
+        if (i >= 0) playAt(i, 1);
     });
-    socket.on('queue-clear', () => { state.queue = []; broadcast(); });
+    socket.on('queue-next', (file) => {
+        if (!trackExists(file)) return;
+        if (!state.track) return startPlayback(file, null);
+        if (file === state.track.file) return;
+        const from = queue.indexOf(file);
+        if (from >= 0) {
+            queue.splice(from, 1);
+            if (from < pos) pos--;
+        }
+        queue.splice(pos + 1, 0, file);
+        emitQueue();
+    });
+    socket.on('queue-remove', (file) => {
+        const i = queue.indexOf(file);
+        if (i < 0 || i === pos) return;
+        queue.splice(i, 1);
+        if (i < pos) pos--;
+        emitQueue();
+    });
+    socket.on('queue-rebuild', () => {
+        if (!state.track) return;
+        queue = buildQueue(state.track.file);
+        pos = 0;
+        emitQueue();
+    });
 
     socket.on('pl-create', (name) => {
         name = String(name ?? '').trim().slice(0, 60);
@@ -380,11 +420,12 @@ io.on('connection', (socket) => {
         persistPlaylists();
     });
     socket.on('pl-play', (id) => {
-        const list = contextList(id);
-        if (!findPl(id) || !list.length) return;
-        state.activePlaylist = id;
-        const t = state.shuffle ? list[Math.floor(Math.random() * list.length)] : list[0];
-        playFile(t.file);
+        const files = contextFiles(id);
+        if (!findPl(id) || !files.length) return;
+        const start = state.shuffle
+            ? files[Math.floor(Math.random() * files.length)]
+            : files[0];
+        startPlayback(start, id);
     });
 });
 
