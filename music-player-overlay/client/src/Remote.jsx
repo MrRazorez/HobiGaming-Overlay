@@ -127,11 +127,10 @@ export default function Remote() {
 
     return (
         <div className="rc">
-            {/* ===== Bagian yang di-pin: kontrol media + tab ===== */}
             <div className="rc-top">
                 <div className="rc-now">
                     <div className="rc-label">
-                        Sedang diputar{ctxName ? ` • ${ctxName}` : ''}
+                        Sedang diputar{st?.track && ctxName ? ` • ${ctxName}` : ''}
                     </div>
                     <div className="rc-title">{st?.track?.title || '— Tidak ada lagu —'}</div>
                     {st?.track?.artist && <div className="rc-artist">{st.track.artist}</div>}
@@ -171,7 +170,6 @@ export default function Remote() {
                 </nav>
             </div>
 
-            {/* ===== Bagian yang scroll ===== */}
             <div className="rc-body" ref={bodyRef}>
                 {tab === 'songs' && (
                     <>
@@ -252,7 +250,7 @@ export default function Remote() {
                                 {st?.shuffle ? '🔀 Acak, tanpa pengulangan' : '➡️ Berurutan'}
                                 {ctxName ? ` • ${ctxName}` : ''}
                             </span>
-                            {qCurrent && (
+                            {qCurrent && st?.track && (
                                 <button className="rc-btn" onClick={() => send('queue-rebuild')}>
                                     {st?.shuffle ? 'Acak ulang' : 'Susun ulang'}
                                 </button>
@@ -269,9 +267,12 @@ export default function Remote() {
 
                         {qCurrent && (
                             <>
-                                <h4 className="rc-sec">Sedang diputar</h4>
+                                <h4 className="rc-sec">
+                                    {st?.track ? 'Sedang diputar' : 'Antrean tersimpan • tekan ▶ untuk melanjutkan'}
+                                </h4>
                                 <ul className="rc-list">
-                                    <Row t={qCurrent.t} active />
+                                    <Row t={qCurrent.t} active={!!st?.track}
+                                        onPlay={st?.track ? undefined : () => send('queue-jump', qCurrent.file)} />
                                 </ul>
 
                                 <h4 className="rc-sec">Berikutnya • {qUpcoming.length} lagu</h4>

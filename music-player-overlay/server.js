@@ -12,6 +12,7 @@ import qrcode from 'qrcode-terminal';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, 'client', 'dist');
 const PLAYLISTS_FILE = path.join(__dirname, 'playlists.json');
+const STATE_FILE = path.join(__dirname, 'player-state.json');
 
 const fail = (...lines) => {
     console.error('\n[ERROR]', ...lines, '\n');
@@ -190,9 +191,98 @@ const state = {
 let queue = [];
 let pos = -1;
 
+const loadSaved = () => {
+    if (!fs.existsSync(STATE_FILE)) return;
+    try {
+        const s = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+        if (!s || typeof s !== 'object' || Array.isArray(s)) {
+            throw new Error('format tidak valid');
+        }
+
+        if (typeof s.shuffle === 'boolean') state.shuffle = s.shuffle;
+        if (['off', 'all', 'one'].includes(s.loop)) state.loop = s.loop;
+        if (typeof s.volume === 'number' && Number.isFinite(s.volume)) {
+            state.volume = Math.min(1, Math.max(0, s.volume));
+        }
+
+        if (Array.isArray(s.queue)) {
+            const exist = new Set(listTracks().map((t) => t.file));
+            const savedPos = Number.isInteger(s.pos) ? s.pos : 0;
+            const curFile = s.queue[savedPos];
+
+            const seen = new Set();
+            const kept = [];
+            let keptBefore = 0;
+            s.queue.forEach((f, i) => {
+                if (typeof f !== 'string' || !exist.has(f) || seen.has(f)) return;
+                seen.add(f);
+                kept.push(f);
+                if (i < savedPos) keptBefore++;
+            });
+
+            queue = kept;
+            if (!kept.length) pos = -1;
+            else if (kept.includes(curFile)) pos = kept.indexOf(curFile);
+            else pos = Math.min(keptBefore, kept.length - 1);
+
+            if (queue.length && typeof s.activePlaylist === 'string' && findPl(s.activePlaylist)) {
+                state.activePlaylist = s.activePlaylist;
+            }
+        }
+
+        if (queue.length) {
+            console.log(`[INFO] Antrean tersimpan dipulihkan: ${queue.length} lagu. Tekan ▶ di remote untuk melanjutkan.`);
+        }
+    } catch (e) {
+        try { fs.copyFileSync(STATE_FILE, STATE_FILE + '.bak'); } catch {}
+        console.warn(
+            `[WARN] player-state.json rusak (${e.message}). Disalin ke ${path.basename(STATE_FILE)}.bak, memulai dari kosong.`
+        );
+        queue = [];
+        pos = -1;
+    }
+}
+
+let dirty = false;
+let saveTimer = null;
+
+const saveNow = () => {
+    clearTimeout(saveTimer);
+    if (!dirty) return;
+    dirty = false;
+    try {
+        const tmp = STATE_FILE + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify({
+            version: 1,
+            shuffle: state.shuffle,
+            loop: state.loop,
+            volume: state.volume,
+            activePlaylist: state.activePlaylist,
+            queue,
+            pos,
+        }, null, 2));
+        fs.renameSync(tmp, STATE_FILE);
+    } catch (e) {
+        console.warn('[WARN] Gagal menyimpan player-state.json:', e.message);
+    }
+}
+
+const saveSoon = () => {
+    dirty = true;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, 500);
+}
+
+loadSaved();
+
 const toOverlay = (ev, data) => io.to('overlay').emit(ev, data);
 const broadcast = () => io.to('remote').emit('state', state);
-const emitQueue = (to = io.to('remote')) => to.emit('queue', { files: queue, pos });
+
+const emitQueue = (to) => {
+    if (to) return to.emit('queue', { files: queue, pos });
+    io.to('remote').emit('queue', { files: queue, pos });
+    saveSoon();
+}
 
 const shuffled = (arr) => {
     const a = [...arr];
@@ -295,6 +385,8 @@ io.on('connection', (socket) => {
             startAt: state.currentTime,
             volume: state.volume,
             });
+        } else {
+            socket.emit('stop');
         }
         socket.on('progress', (p) => {
             if (!state.track || p?.file !== state.track.file) return;
@@ -321,7 +413,8 @@ io.on('connection', (socket) => {
         startPlayback(file, playlistId);
     });
     socket.on('toggle', () => {
-        if (state.track) toOverlay(state.playing ? 'pause' : 'play');
+        if (state.track) return void toOverlay(state.playing ? 'pause' : 'play');
+        if (queue.length && !playAt(Math.max(pos, 0), 1)) stop();
     });
     socket.on('stop', stop);
     socket.on('seek', (t) => {
@@ -334,6 +427,7 @@ io.on('connection', (socket) => {
         state.volume = Math.min(1, Math.max(0, Number(v) || 0));
         toOverlay('volume', state.volume);
         broadcast();
+        saveSoon();
     });
     socket.on('next', () => next(false));
     socket.on('prev', () => {
@@ -346,15 +440,18 @@ io.on('connection', (socket) => {
     });
     socket.on('shuffle', () => {
         state.shuffle = !state.shuffle;
-        if (state.track) {
-            queue = buildQueue(state.track.file);
+        const cur = state.track?.file ?? queue[pos];
+        if (cur) {
+            queue = buildQueue(cur);
             pos = 0;
             emitQueue();
         }
+        saveSoon();
         broadcast();
     });
     socket.on('loop', () => {
         state.loop = { off: 'all', all: 'one', one: 'off' }[state.loop];
+        saveSoon();
         broadcast();
     });
 
@@ -404,7 +501,11 @@ io.on('connection', (socket) => {
     socket.on('pl-delete', (id) => {
         if (!findPl(id)) return;
         playlists = playlists.filter((p) => p.id !== id);
-        if (state.activePlaylist === id) { state.activePlaylist = null; broadcast(); }
+        if (state.activePlaylist === id) {
+            state.activePlaylist = null;
+            broadcast();
+            saveSoon();
+        }
         persistPlaylists();
     });
     socket.on('pl-add', (p) => {
@@ -432,14 +533,21 @@ io.on('connection', (socket) => {
 server.listen(PORT, '0.0.0.0', () => {
     const overlayUrl = `http://localhost:${PORT}/overlay`;
     const remoteUrl = `http://${WIFI_IP}:${PORT}/remote`;
-    const line = '─'.repeat(54);
+    const line = '─'.repeat(60);
 
     console.log(`\n${line}\n  === HobiGaming Music Player ===\n${line}`);
-    console.log(`  Overlay (OBS/Prism, 850x150) : ${overlayUrl}`);
-    console.log(`  Remote  (HP)                 : ${remoteUrl}`);
-    console.log(`  Folder lagu                  : ${MUSIC_DIR}`);
-    console.log(`  Playlist                     : ${PLAYLISTS_FILE}`);
+    console.log(`  Overlay cover kiri  (850x150) : ${overlayUrl}`);
+    console.log(`  Overlay cover kanan (850x150) : ${overlayUrl}?pos=right`);
+    console.log(`  Remote  (HP)                  : ${remoteUrl}`);
+    console.log(`  Folder lagu                   : ${MUSIC_DIR}`);
+    console.log(`  Playlist                      : ${PLAYLISTS_FILE}`);
+    console.log(`  Status pemutar                : ${STATE_FILE}`);
     console.log(`\n  --- QR CODE untuk mengakses Remote Control ---\n`);
     qrcode.generate(remoteUrl, { small: true });
     console.log(line);
 });
+
+process.on('SIGINT', () => process.exit(0));
+process.on('SIGTERM', () => process.exit(0));
+process.on('SIGHUP', () => process.exit(0));
+process.on('exit', saveNow);

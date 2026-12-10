@@ -4,6 +4,9 @@ import { fmt } from './util.js';
 
 const FADE_MS = 500;
 
+const params = new URLSearchParams(location.search);
+const POS = params.get('pos')?.toLowerCase() === 'right' ? 'right' : 'left';
+
 const EMPTY = { track: null, cur: 0, dur: 0 };
 
 export default function Overlay() {
@@ -186,7 +189,7 @@ export default function Overlay() {
 
     return (
         <div
-            className={`ov ${visible ? 'show' : ''} ${crossing ? 'crossing' : ''}`}
+            className={`ov ${POS === 'right' ? 'right' : ''} ${visible ? 'show' : ''} ${crossing ? 'crossing' : ''}`}
             style={{ '--fade': `${FADE_MS}ms` }}
         >
             {decks.map((d, i) => {
