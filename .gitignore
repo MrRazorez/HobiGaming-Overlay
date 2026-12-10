@@ -6,6 +6,7 @@ counter-overlay/custom.css
 node_modules/
 dist/
 playlists.json*
+player-state.json*
 .env
 .env.*
 !.env.example
